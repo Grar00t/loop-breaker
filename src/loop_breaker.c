@@ -42,6 +42,10 @@ void lb_init(lb_state *s, lb_config cfg) {
     s->cfg = cfg;
 }
 
+void lb_set_thinking(lb_state *s, bool active) {
+    s->ext_think = active;
+}
+
 bool lb_is_tripped(const lb_state *s) {
     return s->tripped;
 }
@@ -70,46 +74,158 @@ static void lb_win_push(lb_state *s, uint32_t cp) {
     }
 }
 
-static bool lb_ends_with_ascii(const lb_state *s, const char *lit, size_t len) {
-    if (s->win_count < len) {
-        return false;
-    }
-    for (size_t i = 0; i < len; i++) {
-        if (lb_win_tail(s, len - 1u - i) != (uint32_t)(unsigned char)lit[i]) {
-            return false;
-        }
-    }
-    return true;
+/* Zero-width / directional formatting codepoints ignored during visual streak folding. */
+static bool lb_is_zero_width(uint32_t cp) {
+    return (cp >= 0x200Bu && cp <= 0x200Fu) || cp == 0xFEFFu || cp == 0x061Cu;
 }
 
-static double lb_calc_entropy(const lb_state *s, size_t w) {
-    uint32_t keys[LB_MAX_WINDOW];
-    uint16_t counts[LB_MAX_WINDOW];
-    size_t uniq = 0;
+/* Fold visually equivalent Arabic/Persian/Urdu homoglyphs for streak detection only. */
+static uint32_t lb_fold_cp(uint32_t cp) {
+    switch (cp) {
+        case 0x0647u: /* ه ARABIC LETTER HEH */
+        case 0x06C1u: /* ہ ARABIC LETTER HEH GOAL */
+        case 0x06BEu: /* ھ ARABIC LETTER HEH DOACHASHMEE */
+        case 0x06C0u: /* ۀ ARABIC LETTER HEH WITH YEH ABOVE */
+        case 0x06D5u: /* ە ARABIC LETTER AE */
+            return 0x0647u;
+        case 0x064Au: /* ي ARABIC LETTER YEH */
+        case 0x06CCu: /* ی ARABIC LETTER FARSI YEH */
+        case 0x0649u: /* ى ARABIC LETTER ALEF MAKSURA */
+        case 0x06D2u: /* ے ARABIC LETTER YEH BARREE */
+            return 0x064Au;
+        case 0x0643u: /* ك ARABIC LETTER KAF */
+        case 0x06A9u: /* ک ARABIC LETTER KEHEH */
+            return 0x0643u;
+        default:
+            return cp;
+    }
+}
 
-    for (size_t i = 0; i < w; i++) {
-        uint32_t cp = lb_win_tail(s, i);
-        size_t j = 0;
-        for (; j < uniq; j++) {
-            if (keys[j] == cp) {
-                counts[j]++;
-                break;
+/* ---- O(1) incremental sliding-window Shannon entropy ---- */
+
+static size_t lb_hash_cp(uint32_t cp) {
+    uint32_t x = cp * 2654435761u;
+    x ^= x >> 16;
+    return (size_t)(x & (LB_FREQ_CAP - 1u));
+}
+
+static double lb_clog2(uint16_t c) {
+    if (c <= 1u) {
+        return 0.0;
+    }
+    double dc = (double)c;
+    return dc * log2(dc);
+}
+
+static void lb_freq_add(lb_state *s, uint32_t cp) {
+    size_t idx = lb_hash_cp(cp);
+    while (s->freq_cnt[idx] > 0u) {
+        if (s->freq_key[idx] == cp) {
+            uint16_t old_c = s->freq_cnt[idx];
+            uint16_t new_c = (uint16_t)(old_c + 1u);
+            s->freq_cnt[idx] = new_c;
+            s->ent_sum_clogc += lb_clog2(new_c) - lb_clog2(old_c);
+            return;
+        }
+        idx = (idx + 1u) & (LB_FREQ_CAP - 1u);
+    }
+    s->freq_key[idx] = cp;
+    s->freq_cnt[idx] = 1u;
+}
+
+static void lb_freq_remove(lb_state *s, uint32_t cp) {
+    size_t idx = lb_hash_cp(cp);
+    while (s->freq_cnt[idx] > 0u) {
+        if (s->freq_key[idx] == cp) {
+            uint16_t old_c = s->freq_cnt[idx];
+            uint16_t new_c = (uint16_t)(old_c - 1u);
+            s->ent_sum_clogc += lb_clog2(new_c) - lb_clog2(old_c);
+            if (new_c > 0u) {
+                s->freq_cnt[idx] = new_c;
+                return;
+            }
+            /* Backward-shift delete: zero tombstones, constant O(1) probes forever. */
+            size_t hole = idx;
+            size_t cur = (hole + 1u) & (LB_FREQ_CAP - 1u);
+            while (s->freq_cnt[cur] > 0u) {
+                size_t home = lb_hash_cp(s->freq_key[cur]);
+                size_t dist_cur  = (cur - home) & (LB_FREQ_CAP - 1u);
+                size_t dist_hole = (cur - hole) & (LB_FREQ_CAP - 1u);
+                if (dist_cur >= dist_hole) {
+                    s->freq_key[hole] = s->freq_key[cur];
+                    s->freq_cnt[hole] = s->freq_cnt[cur];
+                    hole = cur;
+                }
+                cur = (cur + 1u) & (LB_FREQ_CAP - 1u);
+            }
+            s->freq_cnt[hole] = 0u;
+            s->freq_key[hole] = 0u;
+            return;
+        }
+        idx = (idx + 1u) & (LB_FREQ_CAP - 1u);
+    }
+}
+
+static double lb_entropy_current(lb_state *s) {
+    size_t w = s->cfg.entropy_window;
+    s->ent_ops++;
+    if ((s->ent_ops & 4095u) == 0u) {
+        /* Periodic resync cancels accumulated floating-point rounding drift. */
+        double acc = 0.0;
+        for (size_t i = 0; i < LB_FREQ_CAP; i++) {
+            if (s->freq_cnt[i] > 1u) {
+                acc += lb_clog2(s->freq_cnt[i]);
             }
         }
-        if (j == uniq) {
-            keys[uniq] = cp;
-            counts[uniq] = 1;
-            uniq++;
-        }
+        s->ent_sum_clogc = acc;
     }
-
-    double h = 0.0;
     double dw = (double)w;
-    for (size_t i = 0; i < uniq; i++) {
-        double p = (double)counts[i] / dw;
-        h -= p * log2(p);
+    double h = log2(dw) - (s->ent_sum_clogc / dw);
+    return h < 0.0 ? 0.0 : h;
+}
+
+/* ---- Independent streaming tag FSM for reasoning blocks ---- */
+
+static bool lb_tag_eq(const lb_state *s, const char *lit, size_t len) {
+    return s->tag_len == len && memcmp(s->tag_buf, lit, len) == 0;
+}
+
+/* Returns true when cp just completed an opening or closing reasoning tag. */
+static bool lb_tag_fsm_step(lb_state *s, uint32_t cp) {
+    if (cp == (uint32_t)'<') {
+        s->tag_buf[0] = '<';
+        s->tag_len = 1u;
+        return false;
     }
-    return h;
+    if (s->tag_len == 0u) {
+        return false;
+    }
+    if (cp >= 0x20u && cp < 0x7Fu && s->tag_len < sizeof(s->tag_buf)) {
+        s->tag_buf[s->tag_len++] = (char)cp;
+        if (cp == (uint32_t)'>') {
+            bool matched = false;
+            if (!s->in_think) {
+                if (lb_tag_eq(s, "<think>", 7) ||
+                    lb_tag_eq(s, "<thought>", 9) ||
+                    lb_tag_eq(s, "<|thought|>", 11)) {
+                    s->in_think = true;
+                    matched = true;
+                }
+            } else {
+                if (lb_tag_eq(s, "</think>", 8) ||
+                    lb_tag_eq(s, "</thought>", 10) ||
+                    lb_tag_eq(s, "<|/thought|>", 12)) {
+                    s->in_think = false;
+                    matched = true;
+                }
+            }
+            s->tag_len = 0u;
+            return matched;
+        }
+        return false;
+    }
+    s->tag_len = 0u;
+    return false;
 }
 
 static void lb_trip(lb_state *s, lb_reason r, size_t detail, double entropy) {
@@ -123,35 +239,52 @@ static void lb_trip(lb_state *s, lb_reason r, size_t detail, double entropy) {
 
 static void lb_on_cp(lb_state *s, uint32_t cp) {
     s->cp_count++;
+
+    /* Maintain O(1) sliding-window frequency table before overwriting oldest slot. */
+    if (s->cfg.entropy_window > 0) {
+        if (s->win_count >= s->cfg.entropy_window) {
+            uint32_t evicted = lb_win_tail(s, s->cfg.entropy_window - 1u);
+            lb_freq_remove(s, evicted);
+        }
+        lb_freq_add(s, cp);
+    }
+
     lb_win_push(s, cp);
 
-    if (!s->in_think) {
-        if (lb_ends_with_ascii(s, "<think>", 7)) {
-            s->in_think = true;
+    /* 1. Independent reasoning tag FSM + external reasoning_content state */
+    bool was_think = s->in_think;
+    bool tag_boundary = lb_tag_fsm_step(s, cp);
+    if ((was_think && !tag_boundary) || s->ext_think) {
+        s->think_cp_count++;
+        if (s->cfg.think_budget_cp > 0 && s->think_cp_count > s->cfg.think_budget_cp) {
+            lb_trip(s, LB_TRIP_THINK_BUDGET, s->think_cp_count, 0.0);
+            return;
+        }
+    }
+
+    /* 2. Character streak with homoglyph + zero-width evasion protection */
+    if (lb_is_zero_width(cp)) {
+        s->zw_streak_len++;
+        if (s->cfg.char_streak_max > 0 && s->zw_streak_len >= s->cfg.char_streak_max) {
+            lb_trip(s, LB_TRIP_CHAR_STREAK, s->zw_streak_len, 0.0);
+            return;
         }
     } else {
-        if (lb_ends_with_ascii(s, "</think>", 8)) {
-            s->in_think = false;
+        uint32_t fcp = lb_fold_cp(cp);
+        s->zw_streak_len = 0;
+        if (s->streak_len == 0 || fcp != s->last_folded_cp) {
+            s->last_folded_cp = fcp;
+            s->streak_len = 1;
         } else {
-            s->think_cp_count++;
-            if (s->cfg.think_budget_cp > 0 && s->think_cp_count > s->cfg.think_budget_cp) {
-                lb_trip(s, LB_TRIP_THINK_BUDGET, s->think_cp_count, 0.0);
-                return;
-            }
+            s->streak_len++;
+        }
+        if (s->cfg.char_streak_max > 0 && s->streak_len >= s->cfg.char_streak_max) {
+            lb_trip(s, LB_TRIP_CHAR_STREAK, s->streak_len, 0.0);
+            return;
         }
     }
 
-    if (s->cp_count == 1 || cp != s->last_cp) {
-        s->last_cp = cp;
-        s->streak_len = 1;
-    } else {
-        s->streak_len++;
-    }
-    if (s->cfg.char_streak_max > 0 && s->streak_len >= s->cfg.char_streak_max) {
-        lb_trip(s, LB_TRIP_CHAR_STREAK, s->streak_len, 0.0);
-        return;
-    }
-
+    /* 3. Multi-character n-gram loop */
     if (s->cfg.ngram_repeats >= 2 && s->cfg.ngram_min_len > 0) {
         for (size_t L = s->cfg.ngram_min_len; L <= s->cfg.ngram_max_len; L++) {
             if (L * s->cfg.ngram_repeats > s->win_count) {
@@ -185,9 +318,10 @@ static void lb_on_cp(lb_state *s, uint32_t cp) {
         }
     }
 
+    /* 4. O(1) incremental low-entropy detector */
     if (s->cfg.entropy_window > 0 && s->cfg.entropy_consecutive > 0 &&
         s->win_count >= s->cfg.entropy_window) {
-        double h = lb_calc_entropy(s, s->cfg.entropy_window);
+        double h = lb_entropy_current(s);
         if (h < s->cfg.entropy_min_bits) {
             s->low_entropy_steps++;
             if (s->low_entropy_steps >= s->cfg.entropy_consecutive) {
