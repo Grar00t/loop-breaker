@@ -1,5 +1,7 @@
 #include "loop_breaker.h"
 
+#include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -108,12 +110,44 @@ static void test_negative_controls(void) {
     CHECK(!lb_is_tripped(&s));
 }
 
+static void test_custom_config_bounds(void) {
+    lb_state s;
+    lb_config cfg = lb_default_config();
+
+    /* Inverted ngram_min_len > ngram_max_len clamps to ngram_max_len */
+    cfg.ngram_min_len = 20;
+    cfg.ngram_max_len = 6;
+    cfg.ngram_repeats = SIZE_MAX;
+    cfg.entropy_window = LB_MAX_WINDOW + 100u;
+    cfg.entropy_consecutive = 0;
+    lb_init(&s, cfg);
+    CHECK(s.cfg.ngram_min_len == 6);
+    CHECK(s.cfg.ngram_max_len == 6);
+    CHECK(s.cfg.ngram_repeats == LB_MAX_WINDOW);
+    CHECK(s.cfg.entropy_window == 0);
+    CHECK(s.cfg.entropy_consecutive == 0);
+
+    /* Disabled n-gram & NaN entropy threshold stay safe on streaming input */
+    cfg = lb_default_config();
+    cfg.ngram_max_len = 0;
+    cfg.entropy_min_bits = (double)NAN;
+    lb_init(&s, cfg);
+    CHECK(s.cfg.ngram_repeats == 0);
+    CHECK(s.cfg.ngram_min_len == 0);
+    CHECK(s.cfg.entropy_window == 0);
+    CHECK(s.cfg.entropy_consecutive == 0);
+    const char *rep = "abcdabcdabcdabcdabcdabcd";
+    (void)lb_feed(&s, (const uint8_t *)rep, strlen(rep));
+    CHECK(!lb_is_tripped(&s));
+}
+
 int main(void) {
     test_arabic_char_streak();
     test_ngram_loop();
     test_low_entropy_thue_morse();
     test_think_budget_cumulative();
     test_negative_controls();
-    printf("test_loop_breaker: OK (5/5)\n");
+    test_custom_config_bounds();
+    printf("test_loop_breaker: OK (6/6)\n");
     return 0;
 }

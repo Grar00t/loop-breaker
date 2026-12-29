@@ -18,11 +18,26 @@ lb_config lb_default_config(void) {
 
 void lb_init(lb_state *s, lb_config cfg) {
     memset(s, 0, sizeof(*s));
-    if (cfg.entropy_window > LB_MAX_WINDOW) {
-        cfg.entropy_window = LB_MAX_WINDOW;
-    }
     if (cfg.ngram_max_len > LB_MAX_WINDOW / 2) {
         cfg.ngram_max_len = LB_MAX_WINDOW / 2;
+    }
+    if (cfg.ngram_repeats < 2 || cfg.ngram_min_len == 0 || cfg.ngram_max_len == 0) {
+        cfg.ngram_repeats = 0;
+        cfg.ngram_min_len = 0;
+        cfg.ngram_max_len = 0;
+    } else {
+        if (cfg.ngram_min_len > cfg.ngram_max_len) {
+            cfg.ngram_min_len = cfg.ngram_max_len;
+        }
+        if (cfg.ngram_repeats > LB_MAX_WINDOW) {
+            cfg.ngram_repeats = LB_MAX_WINDOW;
+        }
+    }
+    if (cfg.entropy_window == 0 || cfg.entropy_consecutive == 0 || !(cfg.entropy_min_bits > 0.0)) {
+        cfg.entropy_window = 0;
+        cfg.entropy_consecutive = 0;
+    } else if (cfg.entropy_window > LB_MAX_WINDOW) {
+        cfg.entropy_window = LB_MAX_WINDOW;
     }
     s->cfg = cfg;
 }
