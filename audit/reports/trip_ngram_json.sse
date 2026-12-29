@@ -1,0 +1,7 @@
+data: {"id":"audit-0","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant","content":"{\"title\":\"t\",\"content\":\"c\"}"},"finish_reason":null}]}
+
+data: {"id":"audit-1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"{\"title\":\"t\",\"content\":\"c\"}"},"finish_reason":null}]}
+
+data: {"id":"audit-2","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"{\"title\":\"t\",\"content\":\"c\"}"},"finish_reason":null}]}
+
+data: {"id":"audit-3","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"{\"title\":\"t\",\"content\":\"c\"}"},"finish_reason":null}]}

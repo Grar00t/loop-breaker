@@ -1,0 +1,7 @@
+data: {"id":"audit-0","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"Step 1: verify boundary bounds. "},"finish_reason":null}]}
+
+data: {"id":"audit-1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"reasoning_content":"Step 2: re-evaluate hypothesis A. "},"finish_reason":null}]}
+
+data: {"id":"audit-2","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"reasoning_content":"Step 3: re-evaluate hypothesis B. "},"finish_reason":null}]}
+
+data: {"id":"audit-3","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"reasoning_content":"Step 4: check token budget limit. "},"finish_reason":null}]}

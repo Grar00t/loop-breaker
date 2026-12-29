@@ -1,0 +1,7 @@
+{"delta":{"role":"assistant","reasoning_content":"Step 1: verify boundary bounds. "}}
+{"delta":{"reasoning_content":"Step 2: re-evaluate hypothesis A. "}}
+{"delta":{"reasoning_content":"Step 3: re-evaluate hypothesis B. "}}
+{"delta":{"reasoning_content":"Step 4: check token budget limit. "}}
+{"delta":{"reasoning_content":"Step 5: recursive reflection continues without terminating. "}}
+{"delta":{"reasoning_content":"Step 6: still thinking past configured ceiling. "}}
+{"delta":{"content":"Final answer should never be reached when think budget trips."}}
