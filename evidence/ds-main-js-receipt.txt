@@ -1,0 +1,16 @@
+# Local passive static check (no execution, no network)
+2026-12-29T17:05:06Z
+766c9fc7ac4ab137651a84237377a34f8d45fc8c86269bb538a94cf4d3633327  main.ff33742169.js
+      0 1691466 main.ff33742169.js
+--- keyword_counts ---
+api/v0/telemetry   3
+customEventsApi    4
+runPolling         2
+loadRemote         9
+loadEntries        5
+onEvent            71
+finish_reason      6
+stop_reason        0
+max_tokens         0
+truncated          2
+telemetry          3
