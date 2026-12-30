@@ -4,4 +4,3 @@ data: {"id":"audit-1","object":"chat.completion.chunk","choices":[{"index":0,"de
 
 data: {"id":"audit-2","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"reasoning_content":"Step 3: re-evaluate hypothesis B. "},"finish_reason":null}]}
 
-data: {"id":"audit-3","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"reasoning_content":"Step 4: check token budget limit. "},"finish_reason":null}]}

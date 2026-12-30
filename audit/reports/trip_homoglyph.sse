@@ -20,4 +20,3 @@ data: {"id":"audit-9","object":"chat.completion.chunk","choices":[{"index":0,"de
 
 data: {"id":"audit-10","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"\u0647\u200c\u06c1\u06be"},"finish_reason":null}]}
 
-data: {"id":"audit-11","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"\u0647\u200c\u06c1\u06be"},"finish_reason":null}]}
